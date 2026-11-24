@@ -243,8 +243,7 @@ enum AppRelauncher {
         running.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
         try? await Task.sleep(for: .seconds(1))
         guard let url else { return }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = false
-        _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        let bundleID = running.first?.bundleIdentifier ?? Bundle(url: url)?.bundleIdentifier
+        _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: SyncApp.launchConfiguration(for: bundleID))
     }
 }

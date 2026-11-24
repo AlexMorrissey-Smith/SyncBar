@@ -257,7 +257,7 @@ final class AppModel {
 
     func launchApp(for account: Account) {
         guard let url = account.app.appURL else { return }
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        NSWorkspace.shared.openApplication(at: url, configuration: SyncApp.launchConfiguration(for: account.app.bundleID))
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.refresh() }
     }
 

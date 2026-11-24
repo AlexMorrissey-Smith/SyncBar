@@ -16,6 +16,18 @@ struct SyncApp: Hashable, Sendable {
 
     var appURL: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) }
 
+    /// Launch configuration for starting the app from SyncBar: in the
+    /// background, as it starts at login. OneDrive opens its folders in
+    /// Finder on a normal launch; `/launchedAsLogInItem` skips that.
+    static func launchConfiguration(for bundleID: String?) -> NSWorkspace.OpenConfiguration {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        if bundleID == oneDrive.bundleID {
+            configuration.arguments = ["/launchedAsLogInItem"]
+        }
+        return configuration
+    }
+
     var icon: NSImage {
         guard let url = appURL else { return NSImage(systemSymbolName: "icloud", accessibilityDescription: nil)! }
         return NSWorkspace.shared.icon(forFile: url.path)
