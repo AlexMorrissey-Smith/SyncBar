@@ -138,10 +138,12 @@ SyncBar:
 - adds the installed app's `bundle` location to its entry when the entry
   was first recorded for another copy of the app (for example a local
   build); without it, macOS ignores the switch;
-- leaves an app's icon shown if it is still drawn after being switched
-  off;
+- shows an app's icon again if it is still drawn after being switched off,
+  and retries after 10 minutes, waiting longer after each failure;
 - relaunches an app that started while still switched off, for example
-  after a forced restart, so its item comes back.
+  after a forced restart or an update, so its item comes back;
+- remembers which apps it switched off, and leaves apps you switched off
+  yourself alone.
 
 </details>
 

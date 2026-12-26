@@ -16,7 +16,11 @@ import AppKit
 @MainActor
 final class IconHider {
     /// Bundle IDs SyncBar has switched off.
-    private(set) var hidden = Set<String>()
+    private(set) var hidden = Set<String>() {
+        didSet { UserDefaults.standard.set(hidden.sorted(), forKey: Self.hiddenKey) }
+    }
+    /// Remembers what SyncBar switched off, for `switchOnLeftovers`.
+    private static let hiddenKey = "switchedOffApps"
     /// Bundle IDs currently shown so their panel can open.
     private var revealed = Set<String>()
     private(set) var lastError: String?
@@ -29,10 +33,10 @@ final class IconHider {
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             guard let id = app?.bundleIdentifier else { return }
             MainActor.assumeIsolated {
-                guard let self, self.hidden.contains(id) else { return }
                 // OneDrive runs one process per account; wait until all are gone.
-                guard NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return }
-                self.show([id])
+                guard let self, !Self.isRunning(id) else { return }
+                self.hideRetries[id] = nil
+                if self.hidden.contains(id) { self.show([id]) }
             }
         }
     }
@@ -48,8 +52,7 @@ final class IconHider {
         let toHide = targets
             .subtracting(hidden)
             .subtracting(revealed)
-            .subtracting(cannotHide)
-            .filter { itemsPresent.contains($0) }
+            .filter { itemsPresent.contains($0) && Self.isRunning($0) && canTryHiding($0) }
         if !toHide.isEmpty { hide(toHide) }
     }
 
@@ -62,41 +65,49 @@ final class IconHider {
     /// How long an app must run, and miss its item, before SyncBar relaunches
     /// it. Covers apps that are still starting and brief AX hiccups.
     private static let repairGrace: TimeInterval = 15
+    /// The same for an app SyncBar has hidden. Its item normally stays
+    /// readable through the app's own `AXExtrasMenuBar`; it goes missing when
+    /// the app replaced its process while switched off, as an update does.
+    private static let hiddenRepairGrace: TimeInterval = 60
     private static let repairInterval: TimeInterval = 10 * 60
     /// Relaunches per app per SyncBar session, so an app that never shows an
     /// item is not relaunched over and over.
     private static let maxRepairs = 2
 
-    /// Switches on apps found switched off at launch, e.g. left off by a
-    /// SyncBar that did not quit cleanly. An app hidden live cannot be told
-    /// apart from one that launched while switched off (neither shows up in
-    /// the accessibility tree), so every app starts switched on: one with an
-    /// item is hidden again by `update`, one without is relaunched by
-    /// `repairMissingItems`.
+    /// Switches on apps left switched off by a SyncBar that did not quit
+    /// cleanly. One with an item is hidden again by `update`, one without is
+    /// relaunched by `repairMissingItems`. Apps the user switched off in
+    /// System Settings are left alone, except the first time after an update
+    /// from a version that did not record what it switched off.
     func switchOnLeftovers(among ids: Set<String>) {
+        let recorded = UserDefaults.standard.stringArray(forKey: Self.hiddenKey).map(Set.init)
         guard let states = try? NativeIconVisibility.allowedStates() else { return }
-        let off = ids.filter { states[$0] == false }
+        let off = (recorded ?? ids).filter { states[$0] == false }
         guard !off.isEmpty else { return }
         Log.write("hiding: \(off.sorted()) were switched off at launch; switching them on")
-        do { try NativeIconVisibility.setAllowed(true, for: off) } catch { report(error) }
+        do {
+            try NativeIconVisibility.setAllowed(true, for: off)
+            hidden = []
+        } catch {
+            report(error)
+        }
     }
 
     /// An app that starts while switched off never creates its menu bar
     /// item, so SyncBar can neither read its status nor open its panel, and
     /// switching it on later does not bring the item back. A featured app
-    /// (which always has an item) that is switched on but runs without one
-    /// is relaunched; `update` hides it again once its item exists. Apps
-    /// SyncBar has hidden are left out: a hidden item is invisible to the
-    /// accessibility API, so it always looks missing.
+    /// (which always has an item) that runs without one is relaunched;
+    /// `update` hides it again once its item exists.
     /// - Parameters:
-    ///   - apps: bundle IDs of the apps SyncBar shows accounts for.
-    ///   - itemsPresent: apps that currently have a status item.
+    ///   - apps: bundle IDs of the apps SyncBar shows rows for.
+    ///   - itemsPresent: apps that have a status item, or that did not
+    ///     answer and so may have one.
     func repairMissingItems(apps: Set<String>, itemsPresent: Set<String>) {
         let now = Date()
         for id in apps {
             let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
             guard !running.isEmpty, !itemsPresent.contains(id), !revealed.contains(id),
-                  SyncApp.featured.contains(id), !hidden.contains(id),
+                  SyncApp.featured.contains(id),
                   repairCount[id, default: 0] < Self.maxRepairs
             else {
                 missingSince[id] = nil
@@ -105,7 +116,8 @@ final class IconHider {
             let since = missingSince[id] ?? now
             missingSince[id] = since
             let started = running.compactMap(\.launchDate).max() ?? .distantPast
-            guard now.timeIntervalSince(since) >= Self.repairGrace,
+            let grace = hidden.contains(id) ? Self.hiddenRepairGrace : Self.repairGrace
+            guard now.timeIntervalSince(since) >= grace,
                   now.timeIntervalSince(started) >= Self.repairGrace,
                   now.timeIntervalSince(lastRepair[id] ?? .distantPast) >= Self.repairInterval
             else { continue }
@@ -116,6 +128,7 @@ final class IconHider {
             // Make sure it is switched on (it may have been switched off by
             // hand), so the relaunched app creates its item.
             do { try NativeIconVisibility.setAllowed(true, for: [id]) } catch { report(error); continue }
+            hidden.remove(id)
             Log.write("repair: \(id) has no menu bar item (launched while switched off?); relaunching it")
             Task { await AppRelauncher.relaunch(running) }
         }
@@ -128,7 +141,7 @@ final class IconHider {
     func isHidden(_ bundleID: String) -> Bool { hidden.contains(bundleID) }
 
     /// Shows an app's icon, waits for its item to be drawn, runs `open`, and
-    /// hides the icon again once the opened panel or menu closes.
+    /// lets `update` hide the icon again once the opened panel or menu closes.
     func withRevealed(_ bundleID: String, open: () async -> MenuBarItems.OpenedWindow?) async -> MenuBarItems.OpenedWindow? {
         guard hidden.contains(bundleID) else {
             Log.write("\(bundleID) not hidden, pressing directly")
@@ -151,8 +164,9 @@ final class IconHider {
                 try? await Task.sleep(for: .milliseconds(300))
             }
         }
+        // Not hidden here: the app may have quit meanwhile, and one that
+        // starts while switched off gets no item. `update` checks for that.
         revealed.remove(bundleID)
-        hide([bundleID])
         return window
     }
 
@@ -163,28 +177,54 @@ final class IconHider {
         let clock = ContinuousClock()
         let deadline = clock.now + timeout
         while clock.now < deadline {
-            if MenuBarItems.agentItems().contains(where: { $0.bundleID == bundleID }) { return true }
+            if await MenuBarItems.drawnBundleIDs().contains(bundleID) { return true }
             try? await Task.sleep(for: .milliseconds(100))
         }
         return false
     }
 
-    /// Apps that stay drawn after being switched off, for example when
-    /// MenuBarAgent stops applying switches after a long uptime. SyncBar switches such apps back on and leaves their icons alone
-    /// for the rest of the session. (Restarting MenuBarAgent to force the
-    /// change was tried, but it could drop every app's menu bar item.)
-    private(set) var cannotHide = Set<String>()
+    private static func isRunning(_ bundleID: String) -> Bool {
+        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+    }
+
+    /// Apps that stayed drawn after being switched off, for example when
+    /// MenuBarAgent stops applying switches after a long uptime. SyncBar
+    /// switches such apps back on and tries again later, waiting longer after
+    /// each failure. (Restarting MenuBarAgent to force the change was tried,
+    /// but it could drop every app's menu bar item.)
+    private var hideRetries: [String: (failures: Int, next: Date)] = [:]
+
+    private func canTryHiding(_ id: String) -> Bool {
+        hideRetries[id].map { Date() >= $0.next } ?? true
+    }
+
+    /// Wait after the given number of failures: 10 minutes, doubling up to 4 hours.
+    nonisolated static func hideRetryDelay(afterFailures failures: Int) -> TimeInterval {
+        min(10 * 60 * pow(2, Double(max(failures, 1) - 1)), 4 * 60 * 60)
+    }
+
+    /// Counts how often each app was hidden, so that a check started by an
+    /// earlier hide does not judge a later one.
+    private var hideCounts: [String: Int] = [:]
 
     private func verifyHidden(_ ids: Set<String>) {
+        for id in ids { hideCounts[id, default: 0] += 1 }
+        let counts = hideCounts
         Task { @MainActor [weak self] in
             // Some apps take a few seconds to drop their item.
             try? await Task.sleep(for: .seconds(4))
+            let allDrawn = await MenuBarItems.drawnBundleIDs()
             guard let self else { return }
-            let stillHidden = ids.intersection(self.hidden).subtracting(self.revealed)
-            let drawn = Set(MenuBarItems.agentItems().compactMap(\.bundleID)).intersection(stillHidden)
+            let checked = ids.intersection(self.hidden).subtracting(self.revealed)
+                .filter { self.hideCounts[$0] == counts[$0] }
+            for id in checked.subtracting(allDrawn) { self.hideRetries[id] = nil }
+            let drawn = checked.intersection(allDrawn)
             guard !drawn.isEmpty else { return }
-            Log.write("hiding: \(drawn.sorted()) still drawn after switching off; leaving them shown")
-            self.cannotHide.formUnion(drawn)
+            for id in drawn {
+                let failures = (self.hideRetries[id]?.failures ?? 0) + 1
+                self.hideRetries[id] = (failures, Date() + Self.hideRetryDelay(afterFailures: failures))
+            }
+            Log.write("hiding: \(drawn.sorted()) still drawn after switching off; showing them and trying again later")
             self.show(drawn)
         }
     }
@@ -192,12 +232,11 @@ final class IconHider {
     private func hide(_ ids: Set<String>) {
         do {
             // Apps macOS does not track yet are skipped; leave them out of
-            // `hidden` so a later update tries again, and so verifyHidden
-            // does not restart MenuBarAgent over an app it never switched off.
+            // `hidden` so a later update tries again.
             let switchedOff = try NativeIconVisibility.setAllowed(false, for: ids)
             guard !switchedOff.isEmpty else { return }
-            verifyHidden(switchedOff)
             hidden.formUnion(switchedOff)
+            verifyHidden(switchedOff)
             lastError = nil
             needsFullDiskAccess = false
         } catch {
@@ -229,14 +268,15 @@ final class IconHider {
 
 /// Quits every process of an app and launches it again.
 enum AppRelauncher {
-    /// Quits `running` (force-quitting stragglers after 5 seconds) and
+    /// Quits `running` (force-quitting stragglers after 15 seconds, so that
+    /// an app in the middle of a sync can finish quitting properly) and
     /// relaunches the app in the background.
     @MainActor
     static func relaunch(_ running: [NSRunningApplication], fallbackURL: URL? = nil) async {
         let url = running.first?.bundleURL ?? fallbackURL
         running.forEach { $0.terminate() }
         let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(5)
+        let deadline = clock.now + .seconds(15)
         while running.contains(where: { !$0.isTerminated }), clock.now < deadline {
             try? await Task.sleep(for: .milliseconds(200))
         }

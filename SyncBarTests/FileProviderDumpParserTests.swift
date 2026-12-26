@@ -134,6 +134,14 @@ private final class BundleToken {}
         ("OneDrive\nYou're not signed in", .needsSignIn),
         ("Nextcloud: Disconnected from server", .error(nil)),
         ("BetterDisplay", .unknown),
+        ("OneDrive — Design Institute\nBacked up and synced", .upToDate),
+        ("macOS VFS for jamie@design-institute.example: Last sync was successful.", .upToDate),
+        ("macOS VFS for terror@example.net: Last sync was successful.", .upToDate),
+        ("OneDrive — Error Paused Ltd\nBacked up and synced", .upToDate),
+        ("OneDrive — Contoso\nSign in", .needsSignIn),
+        ("macOS VFS for jamie@example.net: An error was encountered.", .error(nil)),
+        ("OneDrive — Contoso\nUploading files (0%)", .syncing(fraction: 0)),
+        ("Dropbox\nSyncing 1,500 of 3,000 files", .syncing(fraction: 0.5)),
     ])
     func mapsMenuBarText(text: String, expected: SyncState) {
         #expect(StatusTextParser.state(from: text) == expected)
@@ -152,7 +160,47 @@ private final class BundleToken {}
     }
 }
 
+@Suite struct CombinedTooltipTests {
+    @Test(arguments: [
+        ([SyncState](), "SyncBar: no accounts"),
+        ([.upToDate, .upToDate], "SyncBar: everything up to date"),
+        ([.upToDate, .appNotRunning], "SyncBar: 1 of 2 up to date"),
+        ([.upToDate, .syncing(fraction: nil)], "SyncBar: syncing"),
+    ])
+    func tooltip(states: [SyncState], expected: String) {
+        #expect(CombinedState(states).tooltip(for: states) == expected)
+    }
+}
+
+@Suite struct HideRetryTests {
+    @Test(arguments: [(1, 600.0), (2, 1200.0), (3, 2400.0), (20, 14400.0)])
+    func delayDoublesUpToFourHours(failures: Int, expected: Double) {
+        #expect(IconHider.hideRetryDelay(afterFailures: failures) == expected)
+    }
+}
+
 @Suite struct AccountDiscoveryTests {
+    @Test(arguments: [
+        ("Dbfs_Business2", "Business2"), ("Dbfs_Personal", "Personal"), ("Personal", "Personal"),
+        ("OneDrive - Personal Trainers", nil), ("OneDrive - Contoso", nil),
+    ])
+    func oneDriveInstanceFromDomain(domainID: String, expected: String?) {
+        #expect(OneDriveInstances.instance(namedBy: domainID) == expected)
+    }
+
+    @Test func nextcloudConfigLabelGivesSubtitle() throws {
+        let config = """
+        [Accounts]
+        0\\url=https://cloud.example.net
+        0\\dav_user=jamie
+        0\\Folders\\1\\localPath=/Users/jamie/Nextcloud/
+        """
+        let folder = try #require(AccountDiscovery.parseNextcloudConfig(config).first)
+        #expect(folder.localPath == "/Users/jamie/Nextcloud")
+        let account = Account(id: "x", app: .nextcloud, folderURL: URL(filePath: "/tmp"), detail: folder.label)
+        #expect(account.subtitle == "jamie on cloud.example.net")
+    }
+
     @Test func googleDriveFolderDetail() {
         #expect(AccountDiscovery.detail(forFolder: "GoogleDrive-jamie@example.com", app: .googleDrive) == "jamie@example.com")
         #expect(AccountDiscovery.app(forProvider: "com.google.drivefs.fpext") == .googleDrive)

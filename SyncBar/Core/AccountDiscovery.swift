@@ -131,6 +131,8 @@ enum AccountDiscovery {
     // MARK: - Classic Nextcloud
 
     static func classicNextcloudAccounts() -> [Account] {
+        // The settings stay behind when Nextcloud is uninstalled.
+        guard SyncApp.nextcloud.appURL != nil else { return [] }
         let cfg = FileManager.default.homeDirectoryForCurrentUser
             .appending(path: "Library/Preferences/Nextcloud/nextcloud.cfg")
         guard let text = try? String(contentsOf: cfg, encoding: .utf8) else { return [] }
@@ -177,7 +179,7 @@ enum AccountDiscovery {
 
         return folders.map { entry in
             let host = urls[entry.account].flatMap { URL(string: $0)?.host() }
-            let label = [users[entry.account], host].compactMap { $0 }.joined(separator: " @ ")
+            let label = [users[entry.account], host].compactMap { $0 }.joined(separator: "@")
             let path = entry.path.hasSuffix("/") && entry.path.count > 1 ? String(entry.path.dropLast()) : entry.path
             return NextcloudFolder(localPath: path, label: label.isEmpty ? (path as NSString).lastPathComponent : label)
         }

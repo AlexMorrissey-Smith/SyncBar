@@ -53,9 +53,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     private func updateIcon() {
         let state = model.combinedState
-        guard state != shownState, let button = statusItem.button else { return }
+        guard let button = statusItem.button else { return }
+        let tooltip = model.tooltip
+        if button.toolTip != tooltip {
+            button.toolTip = tooltip
+            button.setAccessibilityTitle(tooltip)
+        }
+        guard state != shownState else { return }
         shownState = state
-        button.toolTip = state.tooltip
         rotation = 0
         button.image = MenuBarIcon.image(for: state)
 
@@ -107,7 +112,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     func showSetup() {
         popover.performClose(nil)
-        if setupWindow == nil {
+        // Build it again after it was closed, so it asks for what is needed now.
+        if setupWindow?.isVisible != true {
             let view = SetupView(needsFullDiskAccess: model.preferences.hideOriginalIcons) { [weak self] in
                 self?.setupWindow?.close()
                 self?.setupWindow = nil

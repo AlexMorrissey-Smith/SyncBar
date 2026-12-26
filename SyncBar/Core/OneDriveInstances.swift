@@ -17,9 +17,7 @@ enum OneDriveInstances {
     /// named after the folder ("OneDrive - Contoso"); for those, look for the
     /// instance whose .ini file mentions the CloudStorage folder.
     static func instance(forDomainID domainID: String, folder: URL) -> String? {
-        if let m = domainID.firstMatch(of: /(Business\d+|Personal)/) {
-            return String(m.1)
-        }
+        if let instance = instance(namedBy: domainID) { return instance }
         let needle = "CloudStorage/\(folder.lastPathComponent)"
         for instance in instanceFolders() {
             for ini in iniFiles(in: instance) {
@@ -29,6 +27,13 @@ enum OneDriveInstances {
             }
         }
         return nil
+    }
+
+    /// The instance in a domain ID such as "Dbfs_Business2". Only a whole
+    /// final part counts: in "OneDrive - Personal Trainers", "Personal" is
+    /// part of the organisation's name.
+    static func instance(namedBy domainID: String) -> String? {
+        domainID.wholeMatch(of: /(?:.*_)?(Business\d+|Personal)/).map { String($0.1) }
     }
 
     /// A short user label from the account's library URL, e.g.

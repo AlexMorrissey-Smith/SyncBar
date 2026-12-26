@@ -51,8 +51,13 @@ enum CombinedState: Equatable {
         }
     }
 
-    var tooltip: String {
-        switch self {
+    /// A one-line summary. `idle` only means that nothing needs attention:
+    /// an app may still be closed or its status unknown.
+    func tooltip(for states: [SyncState]) -> String {
+        let upToDate = states.filter { $0 == .upToDate }.count
+        return switch self {
+        case .idle where states.isEmpty: "SyncBar: no accounts"
+        case .idle where upToDate < states.count: "SyncBar: \(upToDate) of \(states.count) up to date"
         case .idle: "SyncBar: everything up to date"
         case .paused: "SyncBar: syncing paused"
         case .syncing: "SyncBar: syncing"

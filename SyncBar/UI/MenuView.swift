@@ -98,6 +98,7 @@ private struct Header: View {
 
     private var title: String {
         switch state {
+        case .idle where accounts == 0: "No accounts"
         case .idle: upToDate == accounts ? "Everything is up to date" : "\(upToDate) of \(accounts) up to date"
         case .paused: "Syncing is paused"
         case .syncing: "Syncing…"
@@ -108,7 +109,7 @@ private struct Header: View {
 
     private var symbol: String {
         switch state {
-        case .idle: "checkmark"
+        case .idle: accounts > 0 && upToDate == accounts ? "checkmark" : "icloud"
         case .paused: "pause.fill"
         case .syncing: "arrow.triangle.2.circlepath"
         case .warning: "exclamationmark"
@@ -118,7 +119,7 @@ private struct Header: View {
 
     private var tint: Color {
         switch state {
-        case .idle: .green
+        case .idle: accounts > 0 && upToDate == accounts ? .green : .gray
         case .paused: .gray
         case .syncing: .blue
         case .warning: .orange

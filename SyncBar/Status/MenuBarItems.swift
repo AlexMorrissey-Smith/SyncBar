@@ -29,6 +29,22 @@ enum MenuBarItems {
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
+    /// The result of one scan.
+    struct Scan: Sendable {
+        var items: [MenuBarItem] = []
+        /// Processes that did not answer in time (busy or still starting).
+        /// Nothing is known about their items, so they must not be treated
+        /// as missing.
+        var unanswered = Set<pid_t>()
+    }
+
+    /// Limits how long any Accessibility call from SyncBar waits for a busy
+    /// app. A timeout set on one element does not cover its children, which
+    /// would otherwise wait for the system default of several seconds.
+    static func limitTimeouts() {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1.0)
+    }
+
     @discardableResult
     static func promptForTrust() -> Bool {
         let key = "AXTrustedCheckOptionPrompt" // kAXTrustedCheckOptionPrompt, which is not concurrency-safe in Swift 6
@@ -36,17 +52,27 @@ enum MenuBarItems {
     }
 
     /// All third-party status items owned by the given bundle IDs.
-    static func scan(bundleIDs: Set<String>) -> [MenuBarItem] {
-        var items = agentItems().filter { $0.bundleID.map(bundleIDs.contains) ?? false }
+    /// Runs off the main thread, because a busy app can hold up each call.
+    static func scan(bundleIDs: Set<String>) async -> Scan {
+        await Task.detached(priority: .userInitiated) { scanBlocking(bundleIDs: bundleIDs) }.value
+    }
+
+    private static func scanBlocking(bundleIDs: Set<String>) -> Scan {
+        var scan = Scan()
+        scan.items = agentItems().filter { $0.bundleID.map(bundleIDs.contains) ?? false }
         // Fallback for apps the agent tree did not cover (macOS 26 and earlier).
-        let covered = Set(items.map(\.pid))
+        let covered = Set(scan.items.map(\.pid))
         for bundleID in bundleIDs {
             for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
             where !covered.contains(app.processIdentifier) {
-                items += extrasItems(for: app)
+                if let items = extrasItems(pid: app.processIdentifier, bundleID: bundleID) {
+                    scan.items += items
+                } else {
+                    scan.unanswered.insert(app.processIdentifier)
+                }
             }
         }
-        return items
+        return scan
     }
 
     /// Presses an item and waits briefly for the app to show a menu or panel.
@@ -174,7 +200,12 @@ enum MenuBarItems {
 
     // MARK: - MenuBarAgent
 
-    static func agentItems() -> [MenuBarItem] {
+    /// Bundle IDs of the apps whose icons are drawn in the menu bar.
+    static func drawnBundleIDs() async -> Set<String> {
+        await Task.detached(priority: .userInitiated) { Set(agentItems().compactMap(\.bundleID)) }.value
+    }
+
+    private static func agentItems() -> [MenuBarItem] {
         guard let agent = NSRunningApplication.runningApplications(withBundleIdentifier: agentBundleID).first
         else { return [] }
         let agentPID = agent.processIdentifier
@@ -201,7 +232,7 @@ enum MenuBarItems {
                 // A foreign element hosted by the agent. Skip the duplicate
                 // AXApplication subtrees the agent also exposes.
                 guard string(child, kAXRoleAttribute) != (kAXApplicationRole as String) else { continue }
-                let text = describe(child)
+                let text = describe(child) ?? ""
                 let key = "\(pid)|\(text)"
                 if seen.insert(key).inserted {
                     let bundleID = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
@@ -215,26 +246,46 @@ enum MenuBarItems {
 
     // MARK: - AXExtrasMenuBar fallback
 
-    static func extrasItems(for app: NSRunningApplication) -> [MenuBarItem] {
-        let root = AXUIElementCreateApplication(app.processIdentifier)
+    /// The items an app reports itself: empty when it has none, nil when it
+    /// did not answer.
+    private static func extrasItems(pid: pid_t, bundleID: String?) -> [MenuBarItem]? {
+        let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, 1.0)
         var value: AnyObject?
-        guard AXUIElementCopyAttributeValue(root, "AXExtrasMenuBar" as CFString, &value) == .success,
-              let bar = value, CFGetTypeID(bar) == AXUIElementGetTypeID() else { return [] }
-        return children(of: bar as! AXUIElement, attribute: kAXChildrenAttribute).map {
-            MenuBarItem(element: $0, pid: app.processIdentifier, bundleID: app.bundleIdentifier,
-                        text: describe($0), source: .extrasMenuBar)
+        let result = AXUIElementCopyAttributeValue(root, "AXExtrasMenuBar" as CFString, &value)
+        if result == .cannotComplete { return nil }
+        guard result == .success, let bar = value, CFGetTypeID(bar) == AXUIElementGetTypeID() else { return [] }
+
+        var list: AnyObject?
+        let listResult = AXUIElementCopyAttributeValue(bar as! AXUIElement, kAXChildrenAttribute as CFString, &list)
+        if listResult == .cannotComplete { return nil }
+
+        var items: [MenuBarItem] = []
+        for element in (list as? [AXUIElement]) ?? [] {
+            guard let text = describe(element) else { return nil }
+            items.append(MenuBarItem(element: element, pid: pid, bundleID: bundleID, text: text, source: .extrasMenuBar))
         }
+        return items
+    }
+
+    /// The first item an app reports itself, read off the main thread.
+    static func extrasItem(pid: pid_t, bundleID: String?) async -> MenuBarItem? {
+        await Task.detached(priority: .userInitiated) { extrasItems(pid: pid, bundleID: bundleID)?.first }.value
     }
 
     // MARK: - AX helpers
 
-    static func describe(_ element: AXUIElement) -> String {
+    /// The element's texts, or nil when its app did not answer.
+    private static func describe(_ element: AXUIElement) -> String? {
         let keys = [kAXTitleAttribute, kAXDescriptionAttribute, kAXHelpAttribute, kAXValueAttribute]
         var parts: [String] = []
         for key in keys {
-            guard let value = string(element, key), !value.isEmpty, !parts.contains(value) else { continue }
-            parts.append(value)
+            var value: AnyObject?
+            // Stop at the first timeout instead of waiting once per key.
+            if AXUIElementCopyAttributeValue(element, key as CFString, &value) == .cannotComplete { return nil }
+            guard let text = value as? String ?? (value as? NSNumber)?.stringValue,
+                  !text.isEmpty, !parts.contains(text) else { continue }
+            parts.append(text)
         }
         return parts.joined(separator: "\n")
     }
@@ -248,8 +299,6 @@ enum MenuBarItems {
     private static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         var value: AnyObject?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
-        if let s = value as? String { return s }
-        if let n = value as? NSNumber { return n.stringValue }
-        return nil
+        return value as? String
     }
 }

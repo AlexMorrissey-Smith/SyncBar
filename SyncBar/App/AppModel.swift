@@ -38,11 +38,17 @@ final class AppModel {
         preferences.ordered(accounts).filter { !preferences.isHidden($0) }
     }
 
-    var combinedState: CombinedState {
-        CombinedState(visibleAccounts.map { statuses[$0.id]?.state ?? .unknown })
+    private var visibleStates: [SyncState] {
+        visibleAccounts.map { statuses[$0.id]?.state ?? .unknown }
     }
 
+    var combinedState: CombinedState { CombinedState(visibleStates) }
+
+    /// The menu bar icon's tooltip.
+    var tooltip: String { combinedState.tooltip(for: visibleStates) }
+
     func start() {
+        MenuBarItems.limitTimeouts()
         iconHider.switchOnLeftovers(among: SyncApp.featured)
         refresh()
         pollTimer = Timer.scheduledTimer(withTimeInterval: Self.pollInterval, repeats: true) { [weak self] _ in
@@ -53,7 +59,19 @@ final class AppModel {
 
     // MARK: - Refresh
 
+    @ObservationIgnored private var isScanning = false
+
+    /// Starts a refresh, unless one is still waiting for a busy app.
     func refresh() {
+        guard !isScanning else { return }
+        isScanning = true
+        Task {
+            await performRefresh()
+            isScanning = false
+        }
+    }
+
+    private func performRefresh() async {
         isTrusted = MenuBarItems.isTrusted
         if Date().timeIntervalSince(lastDiscovery) > Self.discoveryInterval || accounts.isEmpty {
             accounts = AccountDiscovery.discover()
@@ -62,9 +80,17 @@ final class AppModel {
         }
 
         let bundleIDs = Set(accounts.map(\.app.bundleID))
-        items = isTrusted ? MenuBarItems.scan(bundleIDs: bundleIDs) : []
+        let scan = isTrusted ? await MenuBarItems.scan(bundleIDs: bundleIDs) : MenuBarItems.Scan()
+        // A busy app did not answer: keep its last known item, so its row
+        // does not flicker to "Status unknown".
+        items = scan.items + items.filter { scan.unanswered.contains($0.pid) }
         updateOneDrivePIDs()
+        updateStatuses()
+        updateHiding(unanswered: scan.unanswered)
+        onUpdate?()
+    }
 
+    private func updateStatuses() {
         for account in accounts {
             var status = statuses[account.id] ?? AccountStatus()
             status.menuBarText = menuBarItem(for: account)?.text
@@ -76,29 +102,35 @@ final class AppModel {
             )
             statuses[account.id] = status
 
-            // Dump while syncing, or when the menu bar item gives no usable
+            // A hidden row needs no details, and a dump is expensive.
+            guard !preferences.isHidden(account) else { continue }
+
+            // Dump while syncing, while sign-in is needed (only a dump tells
+            // when that is over), or when the menu bar item gives no usable
             // text (none while hidden, or only the app's name). Keying this on
             // the text rather than the combined state keeps the snapshot fresh
             // instead of letting it expire first. DumpRunner limits each
             // domain to once a minute.
             let fastState = status.menuBarText.map(StatusTextParser.state(from:)) ?? .unknown
             let fastSourceMissing = fastState == .unknown && status.state != .appNotRunning
-            if launchDumpsDone, status.state.isSyncing || fastSourceMissing, let domain = account.fileProviderDomain {
+            if launchDumpsDone, status.state.isSyncing || status.state == .needsSignIn || fastSourceMissing, let domain = account.fileProviderDomain {
                 Task { await runDump(domain, for: account.id) }
             }
         }
-        updateHiding()
-        onUpdate?()
     }
 
     @ObservationIgnored private var lastHidingLog = ""
 
-    private func updateHiding() {
-        let targets = preferences.hideOriginalIcons ? Set(visibleAccounts.map(\.app.bundleID)) : []
+    private func updateHiding(unanswered: Set<pid_t>) {
+        let shown = Set(visibleAccounts.map(\.app.bundleID))
+        // Without Accessibility SyncBar cannot open the apps' panels, so
+        // their own icons must stay reachable.
+        let targets = preferences.hideOriginalIcons && isTrusted ? shown : []
         let present = Set(items.compactMap(\.bundleID))
+        iconHider.update(targets: targets, itemsPresent: present)
         if isTrusted {
-            iconHider.update(targets: targets, itemsPresent: present)
-            iconHider.repairMissingItems(apps: Set(accounts.map(\.app.bundleID)), itemsPresent: present)
+            let busy = Set(unanswered.compactMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier })
+            iconHider.repairMissingItems(apps: shown, itemsPresent: present.union(busy))
         }
 
         // Log only when something changes, so the file stays small.
@@ -111,7 +143,9 @@ final class AppModel {
     }
 
     private func runLaunchDumps() async {
-        for account in accounts {
+        // The first refresh finds the accounts.
+        while accounts.isEmpty, lastDiscovery == .distantPast { try? await Task.sleep(for: .milliseconds(50)) }
+        for account in visibleAccounts {
             guard let domain = account.fileProviderDomain else { continue }
             await runDump(domain, for: account.id)
         }
@@ -122,7 +156,8 @@ final class AppModel {
         guard let snapshot = await dumps.dump(domain) else { return }
         statuses[id, default: AccountStatus()].snapshot = snapshot
         statuses[id, default: AccountStatus()].snapshotDate = Date()
-        refresh()
+        updateStatuses()
+        onUpdate?()
     }
 
     private func updateOneDrivePIDs() {
@@ -157,14 +192,20 @@ final class AppModel {
 
     // MARK: - Actions
 
+    /// Accounts whose panel is being opened right now.
+    @ObservationIgnored private var opening = Set<Account.ID>()
+
     /// Opens the app's own menu bar panel, as if its icon had been clicked.
     func openPanel(for account: Account) async {
-        refresh()
+        // A second click while the app is still opening its panel would
+        // press the item again and close it.
+        guard opening.insert(account.id).inserted else { return }
+        defer { opening.remove(account.id) }
         // First try the app's own AXExtrasMenuBar item. It still answers while
         // the icon is switched off, and the app opens its panel under where
         // the icon would be, so nothing has to appear in the menu bar.
         if let process = process(for: account),
-           let item = MenuBarItems.extrasItems(for: process).first {
+           let item = await MenuBarItems.extrasItem(pid: process.processIdentifier, bundleID: account.app.bundleID) {
             Log.write("open \(account.title) \(account.detail): pressing extras item of pid \(process.processIdentifier)")
             if let window = await MenuBarItems.press(item) {
                 Log.write("open \(account.title): opened at \(NSStringFromRect(window.frame)) without revealing")
@@ -179,8 +220,13 @@ final class AppModel {
             // Re-scan: a revealed item is a fresh AX element.
             // A freshly drawn item can ignore the first press, so try twice.
             for attempt in 1...2 {
-                items = MenuBarItems.scan(bundleIDs: [account.app.bundleID])
-                if let item = menuBarItem(for: account), let window = await MenuBarItems.press(item) { return window }
+                let found = await MenuBarItems.scan(bundleIDs: [account.app.bundleID]).items
+                items = items.filter { $0.bundleID != account.app.bundleID } + found
+                if let item = menuBarItem(for: account), let window = await MenuBarItems.press(item) {
+                    // The panel is open; a new click may press again.
+                    opening.remove(account.id)
+                    return window
+                }
                 Log.write("open \(account.title): revealed press \(attempt) opened nothing")
                 try? await Task.sleep(for: .milliseconds(700))
             }
@@ -218,9 +264,12 @@ final class AppModel {
     /// Once moved again, OneDrive re-anchors the panel at its icon's real
     /// position, which is on screen too.
     private func placeUnderIcon(_ window: MenuBarItems.OpenedWindow, force: Bool) async {
+        // Screens use a bottom-left origin, `iconFrame` a top-left one.
+        let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
         guard let icon = iconFrame,
-              let screen = NSScreen.screens.first(where: { $0.frame.minX <= icon.midX && icon.midX <= $0.frame.maxX })
-                ?? NSScreen.main else { return }
+              let screen = NSScreen.screens.first(where: {
+                  $0.frame.contains(CGPoint(x: icon.midX, y: primaryTop - icon.midY))
+              }) ?? NSScreen.main else { return }
         let width = screen.frame.width
         // Only a panel that is off every screen is moved (OneDrive parks it
         // at the bottom left); app windows and classic menus (Dropbox, which
@@ -262,7 +311,7 @@ final class AppModel {
     }
 
     /// Quits every process of the account's app (both OneDrive accounts share
-    /// one app), force-quitting stragglers after 5 seconds, then launches it again.
+    /// one app), force-quitting stragglers after 15 seconds, then launches it again.
     func restartApp(for account: Account) {
         let running = account.app.runningInstances
         Task {
