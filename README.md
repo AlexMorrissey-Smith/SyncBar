@@ -43,8 +43,8 @@ each app's own panel when you need it.
   connections.
 
 Works with **OneDrive** (personal and business, several accounts),
-**Dropbox**, **Nextcloud** (File Provider and classic folder sync) and
-**Google Drive**. Other File Provider apps are found too and can be shown
+**Dropbox** and **Nextcloud** (both File Provider and classic folder sync),
+and **Google Drive**. Other File Provider apps are found too and can be shown
 from Settings.
 
 ## Install
@@ -81,7 +81,9 @@ Settings.
 Each folder in `~/Library/CloudStorage` carries the extended attribute
 `com.apple.file-provider-domain-id` (`<providerID>/<domainID>`), which maps
 it to its app. Nextcloud in classic folder-sync mode is read from
-`~/Library/Preferences/Nextcloud/nextcloud.cfg`. OneDrive runs one process
+`~/Library/Preferences/Nextcloud/nextcloud.cfg`, and a Dropbox folder kept
+outside `CloudStorage` (for example `~/Dropbox`) from
+`~/.dropbox/info.json`. OneDrive runs one process
 per account; SyncBar tells them apart by the
 `settings/LockInstance_<Business1|Business2|Personal>` lock file each
 process holds open.

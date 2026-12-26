@@ -38,7 +38,7 @@ struct SyncApp: Hashable, Sendable {
     }
 }
 
-/// One sync account: a File Provider domain, or a classic Nextcloud sync folder.
+/// One sync account: a File Provider domain, or a classic Nextcloud or Dropbox sync folder.
 struct Account: Identifiable, Hashable, Sendable {
     /// "<providerID>/<domainID>" for File Provider accounts, "folder:<path>" otherwise.
     let id: String

@@ -6,13 +6,19 @@ import AppKit
 ///   extended attribute `com.apple.file-provider-domain-id` ("<providerID>/<domainID>").
 /// - Nextcloud in classic folder-sync mode: folders listed in
 ///   ~/Library/Preferences/Nextcloud/nextcloud.cfg.
+/// - Dropbox outside File Provider: folders listed in ~/.dropbox/info.json.
+///   Dropbox can move its folder out of ~/Library/CloudStorage (to ~/Dropbox,
+///   for example), and then has no File Provider domain at all.
 enum AccountDiscovery {
     static let domainAttribute = "com.apple.file-provider-domain-id"
 
     static func discover() -> [Account] {
         let fileProvider = fileProviderAccounts()
-        let classic = classicNextcloudAccounts().filter { candidate in
-            !fileProvider.contains { $0.folderURL.standardizedFileURL == candidate.folderURL.standardizedFileURL }
+        // Symlinks are resolved because ~/Dropbox can link to the File
+        // Provider folder.
+        let known = Set(fileProvider.map { $0.folderURL.resolvingSymlinksInPath().path })
+        let classic = (classicNextcloudAccounts() + classicDropboxAccounts()).filter {
+            !known.contains($0.folderURL.resolvingSymlinksInPath().path)
         }
         return fileProvider + classic
     }
@@ -93,6 +99,33 @@ enum AccountDiscovery {
         var buffer = [UInt8](repeating: 0, count: size)
         guard getxattr(path, name, &buffer, size, 0, 0) == size else { return nil }
         return String(decoding: buffer, as: UTF8.self).trimmingCharacters(in: .controlCharacters)
+    }
+
+    // MARK: - Classic Dropbox
+
+    static func classicDropboxAccounts() -> [Account] {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        // info.json stays behind when Dropbox is uninstalled.
+        guard SyncApp.dropbox.appURL != nil,
+              let data = try? Data(contentsOf: home.appending(path: ".dropbox/info.json")) else { return [] }
+        return parseDropboxInfo(data).map { path in
+            Account(
+                id: "folder:\(path)",
+                app: .dropbox,
+                folderURL: URL(filePath: path, directoryHint: .isDirectory),
+                detail: path.hasPrefix(home.path + "/") ? String(path.dropFirst(home.path.count + 1)) : path
+            )
+        }
+    }
+
+    /// Reads the folder paths from Dropbox's info.json, which holds one entry
+    /// per account: `{"personal": {"path": …}, "business": {"path": …}}`.
+    /// The personal account comes first.
+    static func parseDropboxInfo(_ data: Data) -> [String] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [] }
+        return json.sorted { $0.key == "personal" || ($1.key != "personal" && $0.key < $1.key) }
+            .compactMap { ($0.value as? [String: Any])?["path"] as? String }
+            .filter { !$0.isEmpty }
     }
 
     // MARK: - Classic Nextcloud

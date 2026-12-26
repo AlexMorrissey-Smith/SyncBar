@@ -157,4 +157,17 @@ private final class BundleToken {}
         #expect(AccountDiscovery.detail(forFolder: "GoogleDrive-jamie@example.com", app: .googleDrive) == "jamie@example.com")
         #expect(AccountDiscovery.app(forProvider: "com.google.drivefs.fpext") == .googleDrive)
     }
+
+    @Test func dropboxInfoListsPersonalFolderFirst() {
+        let json = """
+        {"business": {"path": "/Users/jamie/Acme Dropbox/Jamie", "is_team": true},
+         "personal": {"path": "/Users/jamie/Dropbox", "is_team": false}}
+        """
+        #expect(AccountDiscovery.parseDropboxInfo(Data(json.utf8)) == ["/Users/jamie/Dropbox", "/Users/jamie/Acme Dropbox/Jamie"])
+    }
+
+    @Test(arguments: ["", "[]", "{}", #"{"personal": {}}"#, #"{"personal": {"path": ""}}"#])
+    func dropboxInfoWithoutFoldersIsEmpty(json: String) {
+        #expect(AccountDiscovery.parseDropboxInfo(Data(json.utf8)).isEmpty)
+    }
 }
