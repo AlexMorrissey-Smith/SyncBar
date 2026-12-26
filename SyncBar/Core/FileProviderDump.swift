@@ -1,6 +1,6 @@
 import Foundation
 
-/// Byte progress of an upload or download, from a `fileproviderctl dump`.
+/// Byte progress of an upload or download.
 struct TransferProgress: Equatable, Sendable {
     var completedBytes: Int64
     var totalBytes: Int64
@@ -10,6 +10,16 @@ struct TransferProgress: Equatable, Sendable {
     }
 
     var isComplete: Bool { completedBytes >= totalBytes }
+
+    /// The sum of the unfinished transfers, or nil when there are none.
+    static func combined(_ transfers: [TransferProgress]) -> TransferProgress? {
+        let active = transfers.filter { !$0.isComplete && $0.totalBytes > 0 }
+        guard !active.isEmpty else { return nil }
+        return TransferProgress(
+            completedBytes: active.reduce(0) { $0 + max($1.completedBytes, 0) },
+            totalBytes: active.reduce(0) { $0 + $1.totalBytes }
+        )
+    }
 }
 
 /// The parts of a `fileproviderctl dump <provider>/<domain>` that SyncBar uses.
@@ -26,12 +36,7 @@ struct FileProviderSnapshot: Equatable, Sendable {
 
     /// Combined upload and download progress, when either has a byte count.
     var activeTransfer: TransferProgress? {
-        let active = [upload, download].compactMap { $0 }.filter { !$0.isComplete && $0.totalBytes > 0 }
-        guard !active.isEmpty else { return nil }
-        return TransferProgress(
-            completedBytes: active.reduce(0) { $0 + $1.completedBytes },
-            totalBytes: active.reduce(0) { $0 + $1.totalBytes }
-        )
+        TransferProgress.combined([upload, download].compactMap { $0 })
     }
 
     /// The state this snapshot implies on its own.

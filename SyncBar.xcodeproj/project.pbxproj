@@ -26,6 +26,7 @@
 		8B9780704973D0872B367B63 /* SetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE0888C9E54DF730CEC0AF4 /* SetupView.swift */; };
 		A6E4399116AC9872E1651748 /* Account.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8A4D25E7B7ED7CF6260C6C6 /* Account.swift */; };
 		B5FEA37AC2D83CBC1B9AD51B /* SyncState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13E85BD7A9186E67B5E7B4FF /* SyncState.swift */; };
+		C2B122845E50D28B4145D11B /* TransferMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E2FCDCBDC414E6DCAA8C5B6 /* TransferMonitor.swift */; };
 		C83562C3BAA21A9CC2BCC605 /* idle-nextcloud.txt in Resources */ = {isa = PBXBuildFile; fileRef = 9A7F70D8F8CF56A111CC47D8 /* idle-nextcloud.txt */; };
 		E3C29B035578BC360A64973F /* FileProviderDumpParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 26911C812C624464D71B0856 /* FileProviderDumpParserTests.swift */; };
 		E6D840FA16EF7219CA25C03D /* MenuView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56FB8202BDD9AC09A4C86796 /* MenuView.swift */; };
@@ -53,6 +54,7 @@
 		4F0535A75357D74A0CEEE9F2 /* IconHider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconHider.swift; sourceTree = "<group>"; };
 		52EEFC9321F866AE3301A5DB /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		56FB8202BDD9AC09A4C86796 /* MenuView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuView.swift; sourceTree = "<group>"; };
+		7E2FCDCBDC414E6DCAA8C5B6 /* TransferMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferMonitor.swift; sourceTree = "<group>"; };
 		806B261DD0026C2C05873F09 /* Log.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Log.swift; sourceTree = "<group>"; };
 		993B05864D17B4F39A4E393B /* Permissions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Permissions.swift; sourceTree = "<group>"; };
 		9A7F70D8F8CF56A111CC47D8 /* idle-nextcloud.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "idle-nextcloud.txt"; sourceTree = "<group>"; };
@@ -144,6 +146,7 @@
 				FA56718434CD39BE924DABC4 /* MenuBarItems.swift */,
 				CBE3C4F92AAB117D4896F33C /* NativeIconVisibility.swift */,
 				993B05864D17B4F39A4E393B /* Permissions.swift */,
+				7E2FCDCBDC414E6DCAA8C5B6 /* TransferMonitor.swift */,
 			);
 			path = Status;
 			sourceTree = "<group>";
@@ -218,7 +221,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					04919D39F5C90B60C332D8FF = {
 						DevelopmentTeam = AUF37YGA3G;
@@ -303,6 +306,7 @@
 				64CFD32B36765DD64BABD272 /* StatusTextParser.swift in Sources */,
 				422EF0B190E796C8288017FB /* SyncBarApp.swift in Sources */,
 				B5FEA37AC2D83CBC1B9AD51B /* SyncState.swift in Sources */,
+				C2B122845E50D28B4145D11B /* TransferMonitor.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

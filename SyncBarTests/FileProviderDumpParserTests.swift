@@ -134,6 +134,16 @@ private final class BundleToken {}
         ("OneDrive\nYou're not signed in", .needsSignIn),
         ("Nextcloud: Disconnected from server", .error(nil)),
         ("BetterDisplay", .unknown),
+        ("Dropbox 283.4.6250", .unknown),
+        ("macOS VFS for jamie@example.net: Sync is running.", .syncing(fraction: nil)),
+        ("macOS VFS for error@example.net:8080: Last sync was successful.", .upToDate),
+        ("~/Nextcloud: Preparing for sync.", .syncing(fraction: nil)),
+        ("Account synchronization is disabled", .paused),
+        ("OneDrive — Contoso\nSigning in…", .message("Signing in")),
+        ("macOS VFS for jamie@example.net: Undefined state.", .message("Undefined state")),
+        ("OneDrive — Contoso\nUploading 2 files · 1.5 GB of 6 GB", .syncing(fraction: 0.25)),
+        ("OneDrive — Contoso\nUploading 2 files · 500 MB of 2 GB", .syncing(fraction: 0.25)),
+        ("Dropbox\nSyncing 12.5%", .syncing(fraction: 0.125)),
         ("OneDrive — Design Institute\nBacked up and synced", .upToDate),
         ("macOS VFS for jamie@design-institute.example: Last sync was successful.", .upToDate),
         ("macOS VFS for terror@example.net: Last sync was successful.", .upToDate),
@@ -157,6 +167,40 @@ private final class BundleToken {}
     func nextcloudSubtitle(detail: String, expected: String?) {
         let account = Account(id: "x", app: .nextcloud, folderURL: URL(filePath: "/tmp"), detail: detail)
         #expect(account.subtitle == expected)
+    }
+}
+
+@Suite struct StateCombinerTests {
+    private let half = TransferProgress(completedBytes: 50, totalBytes: 100)
+
+    @Test func liveBytesGiveTheFraction() {
+        let text = "macOS VFS for jamie@example.net: Sync is running."
+        #expect(StateCombiner.state(isRunning: true, menuBarText: text, transfer: half, snapshot: nil, snapshotDate: nil)
+            == .syncing(fraction: 0.5))
+        #expect(StateCombiner.state(isRunning: true, menuBarText: nil, transfer: half, snapshot: nil, snapshotDate: nil)
+            == .syncing(fraction: 0.5))
+    }
+
+    @Test func oldDumpDoesNotReplaceTheAppsPercentage() {
+        let snapshot = FileProviderSnapshot(isAlive: true, upload: TransferProgress(completedBytes: 9, totalBytes: 10))
+        #expect(StateCombiner.state(isRunning: true, menuBarText: "OneDrive — Contoso\nUploading files (19%)",
+                                    snapshot: snapshot, snapshotDate: Date()) == .syncing(fraction: 0.19))
+    }
+
+    @Test func appsOwnVerdictBeatsALeftoverTransfer() {
+        #expect(StateCombiner.state(isRunning: true, menuBarText: "Dropbox 1.0\nUp to date", transfer: half,
+                                    snapshot: nil, snapshotDate: nil) == .upToDate)
+    }
+
+    @Test func finishedTransfersAreLeftOut() {
+        let done = TransferProgress(completedBytes: 10, totalBytes: 10)
+        #expect(TransferProgress.combined([done]) == nil)
+        #expect(TransferProgress.combined([done, half, half]) == TransferProgress(completedBytes: 100, totalBytes: 200))
+    }
+
+    @Test(arguments: [(0.0, "Syncing 0%"), (0.29, "Syncing 29%"), (0.999, "Syncing 99%"), (1.0, "Syncing 99%")])
+    func percentageNeverReaches100WhileSyncing(fraction: Double, label: String) {
+        #expect(SyncState.syncing(fraction: fraction).label == label)
     }
 }
 

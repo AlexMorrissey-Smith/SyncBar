@@ -183,10 +183,16 @@ private struct AccountRow: View {
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
-                    if case .syncing(let fraction?) = status.state {
+                    if case .syncing(let fraction) = status.state {
+                        // Without a known amount the bar moves back and forth.
                         ProgressView(value: fraction)
                             .progressViewStyle(.linear)
                             .controlSize(.small)
+                        if let transfer = status.transfer {
+                            Text("\(transfer.completedBytes.formatted(.byteCount(style: .file))) of \(transfer.totalBytes.formatted(.byteCount(style: .file)))")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     if let note = status.note {
                         Text(note)
@@ -242,7 +248,7 @@ private struct StatusLabel: View {
         case .error: "exclamationmark.triangle.fill"
         case .needsSignIn: "person.crop.circle.badge.exclamationmark"
         case .appNotRunning: "moon.zzz"
-        case .unknown: "questionmark.circle"
+        case .message, .unknown: "circle.dotted"
         }
     }
 
@@ -252,7 +258,7 @@ private struct StatusLabel: View {
         case .syncing: .blue
         case .error: .red
         case .needsSignIn: .orange
-        case .paused, .appNotRunning, .unknown: .secondary
+        case .paused, .appNotRunning, .message, .unknown: .secondary
         }
     }
 }

@@ -5,6 +5,8 @@ import Observation
 struct AccountStatus {
     var state: SyncState = .unknown
     var menuBarText: String?
+    /// Live byte counts, while files transfer.
+    var transfer: TransferProgress?
     var snapshot: FileProviderSnapshot?
     var snapshotDate: Date?
     /// A short message shown under the status, e.g. after a failed panel open.
@@ -29,6 +31,7 @@ final class AppModel {
     @ObservationIgnored private var items: [MenuBarItem] = []
     @ObservationIgnored private var pidInstances: [pid_t: String] = [:]
     @ObservationIgnored private let dumps = DumpRunner()
+    @ObservationIgnored private let transfers = TransferMonitor()
     @ObservationIgnored private var pollTimer: Timer?
     @ObservationIgnored private var lastDiscovery = Date.distantPast
     @ObservationIgnored private var launchDumpsDone = false
@@ -76,6 +79,7 @@ final class AppModel {
         if Date().timeIntervalSince(lastDiscovery) > Self.discoveryInterval || accounts.isEmpty {
             accounts = AccountDiscovery.discover()
             preferences.register(accounts)
+            transfers.watch(Set(accounts.filter { $0.fileProviderDomain != nil }.map(\.folderURL)))
             lastDiscovery = Date()
         }
 
@@ -94,9 +98,11 @@ final class AppModel {
         for account in accounts {
             var status = statuses[account.id] ?? AccountStatus()
             status.menuBarText = menuBarItem(for: account)?.text
+            status.transfer = transfers.transfer(in: account.folderURL)
             status.state = StateCombiner.state(
                 isRunning: process(for: account) != nil,
                 menuBarText: status.menuBarText,
+                transfer: status.transfer,
                 snapshot: status.snapshot,
                 snapshotDate: status.snapshotDate
             )
@@ -105,15 +111,15 @@ final class AppModel {
             // A hidden row needs no details, and a dump is expensive.
             guard !preferences.isHidden(account) else { continue }
 
-            // Dump while syncing, while sign-in is needed (only a dump tells
-            // when that is over), or when the menu bar item gives no usable
+            // Dump while sign-in is needed (only a dump tells when that is
+            // over), or when the menu bar item gives no usable
             // text (none while hidden, or only the app's name). Keying this on
             // the text rather than the combined state keeps the snapshot fresh
             // instead of letting it expire first. DumpRunner limits each
             // domain to once a minute.
             let fastState = status.menuBarText.map(StatusTextParser.state(from:)) ?? .unknown
             let fastSourceMissing = fastState == .unknown && status.state != .appNotRunning
-            if launchDumpsDone, status.state.isSyncing || status.state == .needsSignIn || fastSourceMissing, let domain = account.fileProviderDomain {
+            if launchDumpsDone, status.state == .needsSignIn || fastSourceMissing, let domain = account.fileProviderDomain {
                 Task { await runDump(domain, for: account.id) }
             }
         }

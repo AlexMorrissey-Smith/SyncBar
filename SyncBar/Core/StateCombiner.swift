@@ -1,7 +1,7 @@
 import Foundation
 
-/// Combines the fast source (menu bar item text) with the detailed source
-/// (`fileproviderctl dump`) into one state per account.
+/// Combines the menu bar item's text, live transfer progress and the last
+/// `fileproviderctl dump` into one state per account.
 enum StateCombiner {
     /// A dump older than this is ignored.
     static let snapshotLifetime: TimeInterval = 5 * 60
@@ -9,13 +9,24 @@ enum StateCombiner {
     static func state(
         isRunning: Bool,
         menuBarText: String?,
+        transfer: TransferProgress? = nil,
         snapshot: FileProviderSnapshot?,
         snapshotDate: Date?,
         now: Date = Date()
     ) -> SyncState {
         guard isRunning else { return .appNotRunning }
 
-        let fast = menuBarText.map(StatusTextParser.state(from:)) ?? .unknown
+        var fast = menuBarText.map(StatusTextParser.state(from:)) ?? .unknown
+        switch fast {
+        case .syncing(let textFraction):
+            // Byte counts are finer than the app's own percentage.
+            fast = .syncing(fraction: transfer?.fraction ?? textFraction)
+        case .unknown, .message:
+            if let transfer { fast = .syncing(fraction: transfer.fraction) }
+        default:
+            break
+        }
+
         guard let snapshot, let snapshotDate, now.timeIntervalSince(snapshotDate) < snapshotLifetime else {
             return fast
         }
@@ -25,9 +36,6 @@ enum StateCombiner {
         if !snapshot.isRegistered || snapshot.needsAuth == true { return .needsSignIn }
 
         switch fast {
-        case .syncing(let textFraction):
-            // Prefer real byte counts over whatever the tooltip says.
-            return .syncing(fraction: snapshot.activeTransfer?.fraction ?? textFraction)
         case .unknown:
             // Only fall back to the dump's own verdict (including its error
             // count, which also counts Spotlight indexing errors) when the app

@@ -9,20 +9,25 @@ enum SyncState: Equatable, Sendable {
     case error(String?)
     case needsSignIn
     case appNotRunning
-    /// The app is running but nothing it exposes could be mapped to a state.
+    /// The app reports something SyncBar has no state for; shown in the
+    /// app's own words, such as "Signing in".
+    case message(String)
+    /// The app is running but reports nothing at all.
     case unknown
 
     var label: String {
         switch self {
         case .upToDate: return "Up to date"
         case .syncing(let fraction):
-            if let fraction { return "Syncing \(Int((fraction * 100).rounded()))%" }
+            // Rounded down, so that 100% never shows while files are left.
+            if let fraction { return "Syncing \(min(Int(fraction * 100 + 1e-6), 99))%" }
             return "Syncing"
         case .paused: return "Paused"
         case .error(let detail): return detail.map { "Error: \($0)" } ?? "Error"
         case .needsSignIn: return "Needs sign-in"
         case .appNotRunning: return "App not running"
-        case .unknown: return "Status unknown"
+        case .message(let text): return text
+        case .unknown: return "Running"
         }
     }
 

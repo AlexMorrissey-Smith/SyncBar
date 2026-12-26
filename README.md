@@ -29,7 +29,7 @@ each app's own panel when you need it.
   syncs, and turns into a warning or error badge when an account needs you.
 - **Status per account.** The popover lists each account with its state:
   Up to date, Syncing (with progress), Paused, Error, Needs sign-in or App
-  not running. Two OneDrive accounts show up as two rows.
+  not running, or the app's own words for anything else. Two OneDrive accounts show up as two rows.
 - **The apps' own panels, one click away.** Click a row and that app opens
   its usual menu or panel, right under SyncBar's icon. Google Drive opens
   its Drive window, as it does from its own icon.
@@ -93,7 +93,7 @@ process holds open.
 <details>
 <summary><b>Reading status</b></summary>
 
-Two sources are combined:
+Three sources are combined:
 
 1. Every few seconds, the text of each app's menu bar item (title,
    description, help, value), read through the Accessibility API. On
@@ -102,11 +102,14 @@ Two sources are combined:
    matches items to apps with `AXUIElementGetPid`. Each app's
    `AXExtrasMenuBar` is used too, and still answers while the icon is
    switched off.
-2. `fileproviderctl dump <provider>/<domain>` for byte progress, sign-in
-   and error state. Dumps run one at a time, at most once a minute per
-   account, while an account is syncing or its menu bar text gives no
-   state, plus once at launch. SyncBar stops reading as soon as the header
-   is parsed, with a 45-second timeout.
+2. The `NSProgress` that macOS publishes for a File Provider folder while
+   files transfer, for live byte counts. Apps that publish none, such as
+   OneDrive, give a percentage in their menu bar text instead.
+3. `fileproviderctl dump <provider>/<domain>` for sign-in and error state.
+   Dumps run one at a time, at most once a minute per account, while an
+   account needs sign-in or its menu bar text gives no state, plus once at
+   launch. SyncBar stops reading as soon as the header is parsed, with a
+   15-second timeout, and waits 5 minutes after a failed dump.
 
 </details>
 
