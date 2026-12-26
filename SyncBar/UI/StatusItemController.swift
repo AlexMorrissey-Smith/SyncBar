@@ -11,7 +11,11 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     private var setupWindow: NSWindow?
     private var shownState: CombinedState?
     private var spinTimer: Timer?
-    private var rotation: CGFloat = 0
+    private var spinFrame = 0
+    /// Half a turn of the sync badge, which looks the same after that.
+    /// Drawn once: every change of a menu bar image is costly, because macOS
+    /// redraws it for each display.
+    private lazy var spinFrames = (0..<6).map { MenuBarIcon.image(for: .syncing, rotation: .pi * CGFloat($0) / 6) }
 
     init(model: AppModel) {
         self.model = model
@@ -61,23 +65,24 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         }
         guard state != shownState else { return }
         shownState = state
-        rotation = 0
         button.image = MenuBarIcon.image(for: state)
 
-        // Spin the sync badge while anything is syncing.
+        // Turn the sync badge while anything is syncing, in a few steps per
+        // second: a sync can last for hours, and a smooth spin took nearly a
+        // fifth of a CPU core.
         spinTimer?.invalidate()
         spinTimer = nil
-        if state == .syncing {
-            spinTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 15, repeats: true) { [weak self] _ in
+        if state == .syncing, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            spinTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 3, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.spin() }
             }
+            spinTimer?.tolerance = 0.1
         }
     }
 
     private func spin() {
-        // One full turn every 1.6 s.
-        rotation = (rotation + 2 * .pi / 24).truncatingRemainder(dividingBy: 2 * .pi)
-        statusItem.button?.image = MenuBarIcon.image(for: .syncing, rotation: rotation)
+        spinFrame = (spinFrame + 1) % spinFrames.count
+        statusItem.button?.image = spinFrames[spinFrame]
     }
 
     @objc private func togglePopover() {
