@@ -48,6 +48,13 @@ final class IconHider {
     func update(targets: Set<String>, itemsPresent: Set<String>) {
         let toShow = hidden.subtracting(targets)
         if !toShow.isEmpty { show(toShow) }
+        if targets.isEmpty, hidden.isEmpty {
+            // Hiding is off: forget old failures, so that switching it on
+            // again tries every app at once.
+            hideRetries = [:]
+            lastError = nil
+            needsFullDiskAccess = false
+        }
 
         let toHide = targets
             .subtracting(hidden)
@@ -58,8 +65,10 @@ final class IconHider {
 
     // MARK: - Repair
 
-    /// When each app was first seen running without a menu bar item.
-    private var missingSince: [String: Date] = [:]
+    /// When each app was first seen running without a menu bar item, in
+    /// system uptime, which stands still while the Mac sleeps. With wall
+    /// time, one missed reading before sleep would look like hours.
+    private var missingSince: [String: TimeInterval] = [:]
     private var lastRepair: [String: Date] = [:]
     private var repairCount: [String: Int] = [:]
     /// How long an app must run, and miss its item, before SyncBar relaunches
@@ -100,24 +109,24 @@ final class IconHider {
     /// `update` hides it again once its item exists.
     /// - Parameters:
     ///   - apps: bundle IDs of the apps SyncBar shows rows for.
-    ///   - itemsPresent: apps that have a status item, or that did not
-    ///     answer and so may have one.
-    func repairMissingItems(apps: Set<String>, itemsPresent: Set<String>) {
+    ///   - missing: those of them with a process that has no status item.
+    func repairMissingItems(apps: Set<String>, missing: Set<String>) {
         let now = Date()
+        let uptime = ProcessInfo.processInfo.systemUptime
         for id in apps {
             let running = NSRunningApplication.runningApplications(withBundleIdentifier: id)
-            guard !running.isEmpty, !itemsPresent.contains(id), !revealed.contains(id),
+            guard !running.isEmpty, missing.contains(id), !revealed.contains(id),
                   SyncApp.featured.contains(id),
                   repairCount[id, default: 0] < Self.maxRepairs
             else {
                 missingSince[id] = nil
                 continue
             }
-            let since = missingSince[id] ?? now
+            let since = missingSince[id] ?? uptime
             missingSince[id] = since
             let started = running.compactMap(\.launchDate).max() ?? .distantPast
             let grace = hidden.contains(id) ? Self.hiddenRepairGrace : Self.repairGrace
-            guard now.timeIntervalSince(since) >= grace,
+            guard uptime - since >= grace,
                   now.timeIntervalSince(started) >= Self.repairGrace,
                   now.timeIntervalSince(lastRepair[id] ?? .distantPast) >= Self.repairInterval
             else { continue }
@@ -184,7 +193,8 @@ final class IconHider {
     }
 
     private static func isRunning(_ bundleID: String) -> Bool {
-        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty
+        // An app that has just quit can still be listed.
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).contains { !$0.isTerminated }
     }
 
     /// Apps that stayed drawn after being switched off, for example when

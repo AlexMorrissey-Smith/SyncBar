@@ -129,8 +129,14 @@ final class AppModel {
         let present = Set(items.compactMap(\.bundleID))
         iconHider.update(targets: targets, itemsPresent: present)
         if isTrusted {
-            let busy = Set(unanswered.compactMap { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier })
-            iconHider.repairMissingItems(apps: shown, itemsPresent: present.union(busy))
+            // Checked per account, because one of OneDrive's two processes
+            // can lose its item while the other keeps it. A process that did
+            // not answer may well have one.
+            let missing = visibleAccounts.filter { account in
+                guard let pid = process(for: account)?.processIdentifier else { return false }
+                return !unanswered.contains(pid) && menuBarItem(for: account) == nil
+            }
+            iconHider.repairMissingItems(apps: shown, missing: Set(missing.map(\.app.bundleID)))
         }
 
         // Log only when something changes, so the file stays small.
